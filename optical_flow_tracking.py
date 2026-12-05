@@ -18,6 +18,8 @@ Requires: pip install opencv-python numpy
 """
 
 import argparse
+import time
+
 import cv2
 import numpy as np
 
@@ -224,9 +226,19 @@ def main():
             f = cv2.resize(f, (args.width, int(h * args.width / w)))
         return f
 
+    # Webcams (especially on macOS) can return empty frames while warming up,
+    # so retry for a few seconds before giving up.
     frame = read_frame()
+    retries = 0 if args.video else 30
+    while frame is None and retries > 0:
+        time.sleep(0.1)  # cv2.waitKey doesn't wait when no window is open
+        frame = read_frame()
+        retries -= 1
     if frame is None:
-        raise SystemExit("Could not read the first frame")
+        hint = "" if args.video else (
+            " (on macOS, check that your terminal has camera access in "
+            "System Settings > Privacy & Security > Camera)")
+        raise SystemExit("Could not read the first frame" + hint)
 
     tracker = LucasKanadeTracker(frame) if args.mode == "lk" else DenseFlowTracker(frame)
 
