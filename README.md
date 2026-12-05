@@ -27,10 +27,10 @@ Keys: `q` / `Esc` quit, `r` reset tracked points, `space` pause.
 
 On a test video with a square moving right (4 px/frame) and a circle moving down (3 px/frame):
 
-**Lucas-Kanade (sparse)**: 4 points tracked (the square's corners), average speed 3.99 px/frame, direction 0 deg (right)
+**Lucas-Kanade (sparse)**: 4 points tracked (the square's corners), average speed 3.96 px/frame, direction 0 deg (right), about 33 FPS
 
 ![Lucas-Kanade output](results/lucas_kanade.png)
 
-**Farneback (dense)**: average speed 3.00 px/frame; arrows on the left, direction colour map on the right (red = right, green = down)
+**Farneback (dense)**: average speed 3.00 px/frame, about 13 FPS; arrows on the left, direction colour map on the right (red = right, green = down)
 
 ![Farneback output](results/farneback_dense.png)
