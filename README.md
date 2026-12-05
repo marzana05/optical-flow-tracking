@@ -1,0 +1,35 @@
+# Optical Flow for Motion Tracking
+
+Motion tracking with OpenCV using two optical flow methods:
+
+- **Lucas-Kanade (sparse):** tracks Shi-Tomasi corner points between frames and draws fading tracking lines and arrows (colour shows speed: green = slow, red = fast).
+- **Farneback (dense):** estimates motion for every pixel and shows a grid of motion arrows next to an HSV colour map (hue = direction, brightness = speed).
+
+## Requirements
+
+```
+pip install opencv-python numpy
+```
+
+## Usage
+
+```
+python optical_flow_tracking.py                        # webcam, Lucas-Kanade
+python optical_flow_tracking.py --video input.mp4      # video file
+python optical_flow_tracking.py --mode dense           # Farneback dense flow
+python optical_flow_tracking.py --video in.mp4 --output out.mp4
+```
+
+Keys: `q` / `Esc` quit, `r` reset tracked points, `space` pause.
+
+## Results
+
+On a test video with a square moving right (4 px/frame) and a circle moving down (3 px/frame):
+
+**Lucas-Kanade (sparse)**: 24 points tracked, average speed 3.96 px/frame
+
+![Lucas-Kanade output](results/lucas_kanade.png)
+
+**Farneback (dense)**: arrows on the left, direction colour map on the right (red = right, green = down)
+
+![Farneback output](results/farneback_dense.png)
