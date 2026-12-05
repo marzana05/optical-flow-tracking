@@ -68,8 +68,22 @@ class LucasKanadeTracker:
         self.frame_idx = 0
 
     @staticmethod
-    def _detect(gray):
-        return cv2.goodFeaturesToTrack(gray, mask=None, **FEATURE_PARAMS)
+    def _detect(gray, existing=None):
+        """Find corners, dropping any within minDistance of an existing point
+        so the same corner is not tracked (and counted) more than once.
+
+        Filtering after detection (rather than masking) keeps the quality
+        threshold relative to the strongest corner in the whole image, so
+        weak features are not promoted just because strong ones are masked.
+        """
+        fresh = cv2.goodFeaturesToTrack(gray, mask=None, **FEATURE_PARAMS)
+        if fresh is None or existing is None or len(existing) == 0:
+            return fresh
+        old = existing.reshape(-1, 2)
+        new = fresh.reshape(-1, 2)
+        dist = np.linalg.norm(new[:, None, :] - old[None, :, :], axis=2).min(axis=1)
+        fresh = fresh[dist >= FEATURE_PARAMS["minDistance"]]
+        return fresh if len(fresh) > 0 else None
 
     def reset(self):
         self.points = self._detect(self.prev_gray)
@@ -120,7 +134,7 @@ class LucasKanadeTracker:
         # refresh features periodically or when too many were lost
         if (self.points is None or len(self.points) < MIN_POINTS
                 or self.frame_idx % REDETECT_EVERY == 0):
-            fresh = self._detect(gray)
+            fresh = self._detect(gray, self.points)
             if fresh is not None:
                 self.points = fresh if self.points is None or len(self.points) == 0 \
                     else np.vstack([self.points, fresh])[: FEATURE_PARAMS["maxCorners"]]
@@ -199,10 +213,16 @@ def draw_hud(img, stats, mode, fps):
         "Avg direction: " + (f"{stats['avg_dir']:.0f} deg" if stats["avg_dir"] is not None else "-"),
         f"FPS: {fps:.1f}",
     ]
+    font, scale, line_h = cv2.FONT_HERSHEY_SIMPLEX, 0.55, 22
+    # Dark translucent box behind the text for readability. (A thick black
+    # "outline" pass doesn't work: in OpenCV 5 a larger thickness renders a
+    # bolder, wider font, so the outline no longer lines up with the text.)
+    box_w = max(cv2.getTextSize(t, font, scale, 1)[0][0] for t in lines) + 16
+    box_h = line_h * len(lines) + 10
+    roi = img[:box_h, :box_w]
+    roi[:] = (roi * 0.45).astype(img.dtype)
     for i, text in enumerate(lines):
-        y = 22 + i * 22
-        cv2.putText(img, text, (10, y), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (0, 0, 0), 3)
-        cv2.putText(img, text, (10, y), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (255, 255, 255), 1)
+        cv2.putText(img, text, (8, line_h * (i + 1)), font, scale, (255, 255, 255), 1)
 
 
 def main():
