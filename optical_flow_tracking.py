@@ -36,12 +36,23 @@ MIN_POINTS = 20          # re-detect if fewer points survive
 TRAIL_FADE = 0.90        # how quickly tracking lines fade (1.0 = never)
 ARROW_SCALE = 3.0        # exaggerate arrows so small motion is visible
 MIN_MOTION = 0.5         # pixels; ignore tiny jitter
+FLOW_MEDIAN_KSIZE = 5    # dense: median filter size to remove outlier vectors
+BRIGHTNESS_PERCENTILE = 99  # dense: colour map brightness scale (ignores outliers)
 
 
 def magnitude_color(mag, max_mag=20.0):
     """Map motion magnitude to a BGR color: green (slow) -> red (fast)."""
     t = min(mag / max_mag, 1.0)
     return (0, int(255 * (1 - t)), int(255 * t))
+
+
+def direction_deg(dx, dy):
+    """Motion direction in whole degrees, 0-359 (0 = right, 90 = up).
+
+    Rounding happens before the modulo so a tiny negative angle becomes 0,
+    not 360.
+    """
+    return float(round(np.degrees(np.arctan2(-dy, dx))) % 360)
 
 
 # ---------------------------------------------------------------------------
@@ -100,7 +111,7 @@ class LucasKanadeTracker:
             if moving.any():
                 mean_vec = vectors[moving].mean(axis=0)
                 stats["avg_mag"] = float(mags[moving].mean())
-                stats["avg_dir"] = float(np.degrees(np.arctan2(-mean_vec[1], mean_vec[0])) % 360)
+                stats["avg_dir"] = direction_deg(mean_vec[0], mean_vec[1])
 
             self.points = good_new.reshape(-1, 1, 2)
 
@@ -137,13 +148,21 @@ class DenseFlowTracker:
         )
         self.prev_gray = gray
 
+        # Remove isolated spikes (Farneback gives spurious large vectors at
+        # sharp corners and in flat regions next to edges).
+        flow = np.dstack([cv2.medianBlur(flow[..., i], FLOW_MEDIAN_KSIZE) for i in range(2)])
+
         mag, ang = cv2.cartToPolar(flow[..., 0], flow[..., 1])
 
-        # HSV visualization: hue = direction, value = magnitude
+        # HSV visualization: hue = direction, value = magnitude.
+        # Scale brightness to a high percentile of the moving pixels instead of
+        # the single largest value, so one outlier does not darken everything.
+        moving = mag > MIN_MOTION
+        scale = np.percentile(mag[moving], BRIGHTNESS_PERCENTILE) if moving.any() else 1.0
         hsv = np.zeros_like(frame)
         hsv[..., 0] = ang * 180 / np.pi / 2
         hsv[..., 1] = 255
-        hsv[..., 2] = cv2.normalize(mag, None, 0, 255, cv2.NORM_MINMAX)
+        hsv[..., 2] = np.clip(mag / max(scale, MIN_MOTION) * 255, 0, 255).astype(np.uint8)
         flow_color = cv2.cvtColor(hsv, cv2.COLOR_HSV2BGR)
 
         # arrow grid
@@ -157,12 +176,11 @@ class DenseFlowTracker:
                     tip = (int(x + dx * ARROW_SCALE), int(y + dy * ARROW_SCALE))
                     cv2.arrowedLine(vis, (x, y), tip, magnitude_color(m), 1, tipLength=0.3)
 
-        moving = mag > MIN_MOTION
         stats = {"points": int(moving.sum()), "avg_mag": 0.0, "avg_dir": None}
         if moving.any():
             stats["avg_mag"] = float(mag[moving].mean())
             mean_dx, mean_dy = flow[..., 0][moving].mean(), flow[..., 1][moving].mean()
-            stats["avg_dir"] = float(np.degrees(np.arctan2(-mean_dy, mean_dx)) % 360)
+            stats["avg_dir"] = direction_deg(mean_dx, mean_dy)
 
         # side-by-side: arrows | color map
         return np.hstack([vis, flow_color]), stats
