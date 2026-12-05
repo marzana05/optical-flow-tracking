@@ -1,16 +1,12 @@
 """
 Optical Flow for Motion Tracking
 --------------------------------
-1. Sparse optical flow (Lucas-Kanade): tracks Shi-Tomasi corner points between
-   consecutive frames and draws tracking lines + arrows (direction & magnitude).
-2. Dense optical flow (Farneback): estimates motion for every pixel, draws a
-   grid of motion-vector arrows and an HSV color map (hue = direction,
-   brightness = magnitude).
+Sparse optical flow (Lucas-Kanade): tracks Shi-Tomasi corner points between
+consecutive frames and draws tracking lines + arrows (direction & magnitude).
 
 Usage:
-    python optical_flow_tracking.py                       # webcam, Lucas-Kanade
+    python optical_flow_tracking.py                       # webcam
     python optical_flow_tracking.py --video input.mp4     # video file
-    python optical_flow_tracking.py --mode dense          # Farneback dense flow
     python optical_flow_tracking.py --video in.mp4 --output out.mp4
 
 Keys while running:  q / ESC = quit,  r = reset tracked points,  space = pause
@@ -38,8 +34,6 @@ MIN_POINTS = 20          # re-detect if fewer points survive
 TRAIL_FADE = 0.90        # how quickly tracking lines fade (1.0 = never)
 ARROW_SCALE = 3.0        # exaggerate arrows so small motion is visible
 MIN_MOTION = 0.5         # pixels; ignore tiny jitter
-FLOW_MEDIAN_KSIZE = 5    # dense: median filter size to remove outlier vectors
-BRIGHTNESS_PERCENTILE = 99  # dense: colour map brightness scale (ignores outliers)
 
 
 def magnitude_color(mag, max_mag=20.0):
@@ -58,7 +52,7 @@ def direction_deg(dx, dy):
 
 
 # ---------------------------------------------------------------------------
-# Sparse: Lucas-Kanade
+# Lucas-Kanade tracker
 # ---------------------------------------------------------------------------
 class LucasKanadeTracker:
     def __init__(self, first_frame):
@@ -145,70 +139,12 @@ class LucasKanadeTracker:
 
 
 # ---------------------------------------------------------------------------
-# Dense: Farneback
-# ---------------------------------------------------------------------------
-class DenseFlowTracker:
-    def __init__(self, first_frame, step=16):
-        self.prev_gray = cv2.cvtColor(first_frame, cv2.COLOR_BGR2GRAY)
-        self.step = step
-
-    def reset(self):
-        pass
-
-    def process(self, frame):
-        gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-        flow = cv2.calcOpticalFlowFarneback(
-            self.prev_gray, gray, None,
-            pyr_scale=0.5, levels=3, winsize=15, iterations=3,
-            poly_n=5, poly_sigma=1.2, flags=0,
-        )
-        self.prev_gray = gray
-
-        # Remove isolated spikes (Farneback gives spurious large vectors at
-        # sharp corners and in flat regions next to edges).
-        flow = np.dstack([cv2.medianBlur(flow[..., i], FLOW_MEDIAN_KSIZE) for i in range(2)])
-
-        mag, ang = cv2.cartToPolar(flow[..., 0], flow[..., 1])
-
-        # HSV visualization: hue = direction, value = magnitude.
-        # Scale brightness to a high percentile of the moving pixels instead of
-        # the single largest value, so one outlier does not darken everything.
-        moving = mag > MIN_MOTION
-        scale = np.percentile(mag[moving], BRIGHTNESS_PERCENTILE) if moving.any() else 1.0
-        hsv = np.zeros_like(frame)
-        hsv[..., 0] = ang * 180 / np.pi / 2
-        hsv[..., 1] = 255
-        hsv[..., 2] = np.clip(mag / max(scale, MIN_MOTION) * 255, 0, 255).astype(np.uint8)
-        flow_color = cv2.cvtColor(hsv, cv2.COLOR_HSV2BGR)
-
-        # arrow grid
-        vis = frame.copy()
-        h, w = gray.shape
-        for y in range(self.step // 2, h, self.step):
-            for x in range(self.step // 2, w, self.step):
-                dx, dy = flow[y, x]
-                m = np.hypot(dx, dy)
-                if m > MIN_MOTION:
-                    tip = (int(x + dx * ARROW_SCALE), int(y + dy * ARROW_SCALE))
-                    cv2.arrowedLine(vis, (x, y), tip, magnitude_color(m), 1, tipLength=0.3)
-
-        stats = {"points": int(moving.sum()), "avg_mag": 0.0, "avg_dir": None}
-        if moving.any():
-            stats["avg_mag"] = float(mag[moving].mean())
-            mean_dx, mean_dy = flow[..., 0][moving].mean(), flow[..., 1][moving].mean()
-            stats["avg_dir"] = direction_deg(mean_dx, mean_dy)
-
-        # side-by-side: arrows | color map
-        return np.hstack([vis, flow_color]), stats
-
-
-# ---------------------------------------------------------------------------
 # Main loop
 # ---------------------------------------------------------------------------
-def draw_hud(img, stats, mode, fps):
+def draw_hud(img, stats, fps):
     lines = [
-        f"Mode: {'Lucas-Kanade (sparse)' if mode == 'lk' else 'Farneback (dense)'}",
-        f"{'Tracked points' if mode == 'lk' else 'Moving pixels'}: {stats['points']}",
+        "Mode: Lucas-Kanade (sparse)",
+        f"Tracked points: {stats['points']}",
         f"Avg magnitude: {stats['avg_mag']:.2f} px/frame",
         "Avg direction: " + (f"{stats['avg_dir']:.0f} deg" if stats["avg_dir"] is not None else "-"),
         f"FPS: {fps:.1f}",
@@ -228,7 +164,6 @@ def draw_hud(img, stats, mode, fps):
 def main():
     ap = argparse.ArgumentParser(description="Optical flow motion tracking")
     ap.add_argument("--video", default=None, help="video path (default: webcam 0)")
-    ap.add_argument("--mode", choices=["lk", "dense"], default="lk")
     ap.add_argument("--output", default=None, help="optional output video path (.mp4)")
     ap.add_argument("--width", type=int, default=640, help="resize width for speed")
     args = ap.parse_args()
@@ -260,7 +195,7 @@ def main():
             "System Settings > Privacy & Security > Camera)")
         raise SystemExit("Could not read the first frame" + hint)
 
-    tracker = LucasKanadeTracker(frame) if args.mode == "lk" else DenseFlowTracker(frame)
+    tracker = LucasKanadeTracker(frame)
 
     writer = None
     src_fps = cap.get(cv2.CAP_PROP_FPS) or 30
@@ -277,7 +212,7 @@ def main():
             now = cv2.getTickCount()
             fps = cv2.getTickFrequency() / max(now - tick, 1)
             tick = now
-            draw_hud(vis, stats, args.mode, fps)
+            draw_hud(vis, stats, fps)
 
             if args.output:
                 if writer is None:
