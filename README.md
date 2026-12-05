@@ -3,6 +3,7 @@
 Motion tracking with OpenCV using two optical flow methods:
 
 - **Lucas-Kanade (sparse):** tracks Shi-Tomasi corner points between frames and draws fading tracking lines and arrows (colour shows speed: green = slow, red = fast).
+  Note: it only follows corner-like points, so smooth round objects with no corners (e.g. a plain circle) are not tracked; use dense mode for those.
 - **Farneback (dense):** estimates motion for every pixel and shows a grid of motion arrows next to an HSV colour map (hue = direction, brightness = speed).
 
 ## Requirements
